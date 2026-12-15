@@ -47,8 +47,8 @@
   <!-- 1. 경기·배당 분석 탭 -->
   <main id="view-matches" class="p-4 space-y-3 flex-1">
     <div class="flex items-center justify-between text-xs text-slate-400 mb-1">
-      <span>오늘의 주요 프로토 대상 경기</span>
-      <span class="text-sky-400">실시간 배당 흐름 반영</span>
+      <span id="match-status-label">실시간 경기·배당 불러오는 중...</span>
+      <button onclick="loadLiveMatches(true)" class="text-sky-400 underline">새로고침</button>
     </div>
     <div id="match-list" class="space-y-3"></div>
   </main>
@@ -103,7 +103,7 @@
       <div class="text-xs text-sky-400 font-bold mb-1">AI 자금·폴더 리스크 진단</div>
       <h2 id="ai-headline" class="text-base font-bold text-white mb-2">데이터 수집 중: 첫 모의배팅을 시작해 보세요!</h2>
       <p id="ai-advice" class="text-xs text-slate-300 leading-relaxed">
-        모의배팅 기록이 쌓이면 대표님의 폴더 수(단폴·2폴·다폴)별 실제 적중률과 손익비를 분석해 가장 수익률이 높은 조합 전략을 자동으로 제안합니다.
+        모의배팅 기록이 쌓이면 폴더 수(단폴·2폴·다폴)별 실제 적중률과 손익비를 분석해 가장 수익률이 높은 조합 전략을 자동으로 제안합니다.
       </p>
     </div>
 
@@ -129,16 +129,38 @@
   </main>
 
   <script>
-    const matches = [
-      { id: 1, league: "EPL", time: "23:00", home: "아스널", away: "첼시", odds: { W: 1.68, D: 3.75, L: 4.60 }, trend: "홈 승 배당 하락세 (-0.08)", tip: "아스널 홈 최근 5경기 4승 1무, 주력 승 구간" },
-      { id: 2, league: "라리가", time: "01:30", home: "레알 마드리드", away: "세비야", odds: { W: 1.42, D: 4.40, L: 6.80 }, trend: "정배당 집중 구간", tip: "저배당 단폴 비추천, 2폴더 축 활용 유리" },
-      { id: 3, league: "세리에A", time: "03:45", home: "인테르", away: "나폴리", odds: { W: 1.95, D: 3.40, L: 3.65 }, trend: "무승부 배당 방어 흐름", tip: "상위권 맞대결, 언더(2.5) 또는 무승부 주의" },
-      { id: 4, league: "K리그1", time: "19:30", home: "울산 HD", away: "포항 스틸러스", odds: { W: 2.05, D: 3.25, L: 3.45 }, trend: "동해안 더비 접전 양상", tip: "최근 맞대결 1점 차 승부 다수, 신중 접근" }
+    const fallbackMatches = [
+      { id: "fb-1", league: "EPL", time: "23:00", home: "Arsenal", away: "Chelsea", odds: { W: 1.72, D: 3.70, L: 4.50 }, trend: "기본 예시 배당", tip: "실시간 API 응답 대기 중 표시되는 기본 경기입니다." }
     ];
 
+    let matches = [...fallbackMatches];
     let points = 1000000;
     let slip = [];
     let history = [];
+
+    async function loadLiveMatches(showAlert = false) {
+      const statusEl = document.getElementById("match-status-label");
+      statusEl.innerText = "실시간 경기·배당 동기화 중...";
+      try {
+        const res = await fetch("/api/odds");
+        const data = await res.json();
+        if (res.ok && Array.isArray(data.matches) && data.matches.length > 0) {
+          matches = data.matches;
+          const timeText = data.updatedAt
+            ? new Date(data.updatedAt).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })
+            : "방금 전";
+          statusEl.innerText = `자동 업데이트 (${timeText} 기준 · 총 ${matches.length}경기)`;
+          if (showAlert) alert("최신 경기·배당 데이터를 불러왔습니다.");
+        } else {
+          matches = [...fallbackMatches];
+          statusEl.innerText = "예정 경기 대기 중 (기본 배당 표시)";
+        }
+      } catch (e) {
+        matches = [...fallbackMatches];
+        statusEl.innerText = "오프라인/대기 모드 (기본 배당 표시)";
+      }
+      renderMatches();
+    }
 
     function renderMatches() {
       const container = document.getElementById("match-list");
@@ -160,10 +182,10 @@
                 const label = pick === "W" ? "홈 승" : pick === "D" ? "무승부" : "원정 승";
                 const isSel = selected && selected.pick === pick;
                 return `
-                  <button onclick="togglePick(${m.id}, '${pick}')"
+                  <button onclick="togglePick('${m.id}', '${pick}')"
                     class="py-2 rounded-lg font-bold border transition ${isSel ? 'bg-sky-500 text-slate-950 border-sky-400' : 'bg-slate-900/90 text-slate-200 border-slate-700 hover:border-slate-500'}">
                     <div class="text-[10px] opacity-80">${label}</div>
-                    <div class="text-sm">${m.odds[pick].toFixed(2)}</div>
+                    <div class="text-sm">${Number(m.odds[pick]).toFixed(2)}</div>
                   </button>
                 `;
               }).join("")}
@@ -177,8 +199,9 @@
     }
 
     function togglePick(matchId, pick) {
-      const match = matches.find(m => m.id === matchId);
-      const idx = slip.findIndex(s => s.id === matchId);
+      const match = matches.find(m => String(m.id) === String(matchId));
+      if (!match) return;
+      const idx = slip.findIndex(s => String(s.id) === String(matchId));
       if (idx > -1 && slip[idx].pick === pick) {
         slip.splice(idx, 1);
       } else if (idx > -1) {
@@ -206,13 +229,13 @@
                 <div class="font-bold text-xs text-white">${s.home} vs ${s.away}</div>
                 <div class="text-[11px] text-sky-400">선택: ${pickText}</div>
               </div>
-              <div class="font-extrabold text-sm text-emerald-400">${s.odd.toFixed(2)}</div>
+              <div class="font-extrabold text-sm text-emerald-400">${Number(s.odd).toFixed(2)}</div>
             </div>
           `;
         }).join("");
       }
 
-      const totalOdds = slip.reduce((acc, cur) => acc * cur.odd, 1);
+      const totalOdds = slip.reduce((acc, cur) => acc * Number(cur.odd), 1);
       const amount = Number(document.getElementById("bet-amount").value) || 0;
       document.getElementById("total-odds").innerText = (slip.length ? totalOdds : 1).toFixed(2) + " 배";
       document.getElementById("expected-payout").innerText = Math.round(amount * (slip.length ? totalOdds : 1)).toLocaleString() + " P";
@@ -234,7 +257,7 @@
       const amount = Number(document.getElementById("bet-amount").value) || 0;
       if (amount <= 0 || amount > points) return alert("보유 포인트 내에서 입력해 주세요.");
 
-      const totalOdds = slip.reduce((acc, cur) => acc * cur.odd, 1);
+      const totalOdds = slip.reduce((acc, cur) => acc * Number(cur.odd), 1);
       points -= amount;
       document.getElementById("user-points").innerText = points.toLocaleString() + " P";
 
@@ -292,7 +315,7 @@
       }
     }
 
-    renderMatches();
+    loadLiveMatches();
     updateSlipUI();
   </script>
 </body>
